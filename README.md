@@ -22,6 +22,10 @@ After you authenticate to an ONVIF device you get a lightweight web page that:
   On Protect 7.4, ONVIF health checks keep re-requesting it, so a thumbnail that was reset to
   the device's first channel (e.g. while a Protect update left the bundle unpatched) is repaired
   ([#2](https://github.com/CALTechNet/unifi-protect-multicamera-onvif/issues/2)).
+- On Protect 7.4, opens one ONVIF event subscription per device instead of one per
+  adopted source, and gives each source only the motion events for its own video source.
+  NVRs often limit event subscriptions (one 12-channel Dahua XVR accepted only 5), and
+  they send every channel's motion on each one.
 - Lets you add a stream **by URL** for a sensor the camera doesn't advertise over ONVIF —
   e.g. the telephoto lens on TP‑Link Tapo dual‑lens models (`…/stream6`).
 
@@ -189,6 +193,7 @@ node --check ./service.patched.js
 | New `probe` action | authenticate and return streams grouped by video source **without** adopting (`POST /third-party-cameras/probe`) |
 | Adopt subscriber | accept `profileTokens` for ONVIF stream selection, `manualStreams` for RTSP URLs, `rtspOnly` to bypass ONVIF discovery, and `macSalt` for multiple ONVIF sources; preserve selected snapshots |
 | Router | accept and forward `profileTokens`, `macSalt`, `manualStreams`, and `rtspOnly`; add the `probe` route and picker page at `GET /third-party-cameras/onvif-helper` |
+| ONVIF events (7.4: `pullMessages`, `pollMotionEvents`) | share one PullPoint subscription per device (host, port and user) among its adopted sources; keep each motion message's video source and ignore motion from the device's other sources |
 | ONVIF re‑sync (`syncOnvifCameraConfig` / `updateOnvifCameraInfo`) | **skip** cameras tagged as manual (`profileToken` of `manual-*`) so Protect's periodic ONVIF re‑probe doesn't overwrite a hand‑entered stream URL back to the camera's ONVIF profiles |
 
 The picker page is served by that GET route from the same origin as Protect, so it shares
