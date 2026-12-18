@@ -480,8 +480,24 @@ def protect_7_4_edits():
     insert('preserve manual streams during sync',
            't.syncOnvifCameraConfig=async(e,t,r,a={})=>{var y,E,S,T;if(!r.success)return;',
            'if(t.thirdPartyCameraInfo.profileToken?.startsWith("manual-"))return;')
-    replace('preserve a selected profile snapshot during sync', 'let O=!1,w=!1,M=!1;(null!==(y=r.snapshotUri)',
-            'let O=!1,w=!1,M=!1;(!_.manualProfileOverride||!_.snapshotUrl)&&(null!==(y=r.snapshotUri)')
+    # Sync replaces snapshotUrl with the device's default snapshot, which on a
+    # multi-channel NVR is channel 1 (issue #2). For a selected profile, use that
+    # profile's snapshot instead. Keep the stored URL when the camera didn't return
+    # one, and replace a wrong one, e.g. left by a Protect update that ran unpatched.
+    replace('sync the selected profile snapshot',
+            'let O=!1,w=!1,M=!1;(null!==(y=r.snapshotUri)&&void 0!==y?y:null)!==(null!==(E=_.snapshotUrl)&&void 0!==E?E:null)'
+            '&&(C.snapshotUrl=null!==(S=r.snapshotUri)&&void 0!==S?S:null,D.push("snapshotUrl"));',
+            'let O=!1,w=!1,M=!1;const __snapshot=_.manualProfileOverride'
+            '?r.streams.find(__stream=>__stream.profileToken===_.profileToken)?.snapshotUri'
+            ':r.snapshotUri??null;'
+            'void 0!==__snapshot&&__snapshot!==(_.snapshotUrl??null)'
+            '&&(C.snapshotUrl=__snapshot,D.push("snapshotUrl"));')
+    # The health check's ONVIF details feed that sync: ask for the selected profile's snapshot.
+    replace('fetch the selected profile snapshot during health checks',
+            'try{const t=await(0,d.getCameraDetails)(l,u.toString(),E,T);if(!t.success)',
+            'try{const t=await(0,d.getCameraDetails)(l,u.toString(),E,T,{snapshotProfileTokens:'
+            'a.thirdPartyCameraInfo.manualProfileOverride&&a.thirdPartyCameraInfo.profileToken'
+            '?[a.thirdPartyCameraInfo.profileToken]:[]});if(!t.success)')
     edits.extend(prior[15:17])
     replace('preserve profiles when the camera IP changes', prior[17][1].replace('(0,u.getStreamData)', '(0,p.getStreamData)'),
             prior[17][2].replace('(0,u.getStreamData)', '(0,p.getStreamData)'))

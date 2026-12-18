@@ -19,8 +19,9 @@ After you authenticate to an ONVIF device you get a lightweight web page that:
   Protect's own discovery stops offering it once adopted; the extra sources get a
   per‑source synthetic MAC to stay distinct.
 - Requests a per-profile snapshot for each selected source where the camera supports it.
-  A reported issue with thumbnails reverting after adoption is still being investigated
-  (see [#2](https://github.com/CALTechNet/unifi-protect-multicamera-onvif/issues/2)).
+  On Protect 7.4, ONVIF health checks keep re-requesting it, so a thumbnail that was reset to
+  the device's first channel (e.g. while a Protect update left the bundle unpatched) is repaired
+  ([#2](https://github.com/CALTechNet/unifi-protect-multicamera-onvif/issues/2)).
 - Lets you add a stream **by URL** for a sensor the camera doesn't advertise over ONVIF —
   e.g. the telephoto lens on TP‑Link Tapo dual‑lens models (`…/stream6`).
 
@@ -249,7 +250,7 @@ means a reported runtime problem is resolved.
 
 | Issue | Current status |
 |---|---|
-| [#2: Thumbnails revert after adoption](https://github.com/CALTechNet/unifi-protect-multicamera-onvif/issues/2) | Per-profile snapshots are requested during adoption, but a reporter observed them reverting later. Persistence remains unverified. |
+| [#2: Thumbnails revert after adoption](https://github.com/CALTechNet/unifi-protect-multicamera-onvif/issues/2) | Cause: Protect's ONVIF sync replaces each camera's snapshot URL with the device default (channel 1 on a multi-channel NVR). On 7.4.118, health checks now re-request the selected profile's snapshot and repair a wrong URL; verified on one 12-channel NVR. 7.1.x and 7.3.x keep the earlier guard, which cannot repair a URL already overwritten. |
 | [#14: Enhanced stream compatibility resets selected profiles](https://github.com/CALTechNet/unifi-protect-multicamera-onvif/issues/14) | Open; stream compatibility mode may cause Protect to replace/refresh the camera record and override the selected streams. Root cause and fix are not verified. |
 | [#16: Protect 7.1.87 ignores stream selection](https://github.com/CALTechNet/unifi-protect-multicamera-onvif/issues/16) | Open; 7.1.87 is **not verified compatible**. A patch that applies without errors does not establish that stream selection works. |
 | [#7: Black Dashboard tile with multiple devices on one IP](https://github.com/CALTechNet/unifi-protect-multicamera-onvif/issues/7) | Reported workaround: add the manual lens before the ONVIF lens; behavior may vary across builds. |
