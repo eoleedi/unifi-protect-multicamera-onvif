@@ -521,8 +521,9 @@ def protect_7_4_edits():
     };const A=e=>{var t,r;const o=e.Topic;''')
     replace('ignore motion from other video sources',
             'for(const e of g)if("motion"===e.kind){if(!h){r.isMotionActive=!1;continue}',
-            # The XML parser turns tokens like "00200" into numbers, so compare them as strings.
-            '''const __token=value=>value==null?void 0:String(value);
+            # Protect's profile parser turns a token like "00200" into the number 200, while
+            # event messages keep the string "00200". Compare all-digit tokens by value.
+            '''const __token=value=>{if(value==null)return void 0;const text=String(value).trim();return /^\\d+$/.test(text)?String(Number(text)):text};
       const __camera=e.store.findByPk(a.CameraDecalModel.modelKey,r.cameraId)?.thirdPartyCameraInfo;
       const __sources=new Set((s.profiles??[]).map(profile=>__token(profile.videoSourceToken)).filter(token=>token!=null));
       const __source=__camera?.manualProfileOverride
