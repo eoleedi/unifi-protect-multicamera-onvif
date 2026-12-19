@@ -480,12 +480,158 @@ def protect_7_4_edits():
     insert('preserve manual streams during sync',
            't.syncOnvifCameraConfig=async(e,t,r,a={})=>{var y,E,S,T;if(!r.success)return;',
            'if(t.thirdPartyCameraInfo.profileToken?.startsWith("manual-"))return;')
-    replace('preserve a selected profile snapshot during sync', 'let O=!1,w=!1,M=!1;(null!==(y=r.snapshotUri)',
-            'let O=!1,w=!1,M=!1;(!_.manualProfileOverride||!_.snapshotUrl)&&(null!==(y=r.snapshotUri)')
+    # Sync replaces snapshotUrl with the device's default snapshot, which on a
+    # multi-channel NVR is channel 1 (issue #2). For a selected profile, use that
+    # profile's snapshot instead. Keep the stored URL when the camera didn't return
+    # one, and replace a wrong one, e.g. left by a Protect update that ran unpatched.
+    replace('sync the selected profile snapshot',
+            'let O=!1,w=!1,M=!1;(null!==(y=r.snapshotUri)&&void 0!==y?y:null)!==(null!==(E=_.snapshotUrl)&&void 0!==E?E:null)'
+            '&&(C.snapshotUrl=null!==(S=r.snapshotUri)&&void 0!==S?S:null,D.push("snapshotUrl"));',
+            'let O=!1,w=!1,M=!1;const __snapshot=_.manualProfileOverride'
+            '?r.streams.find(__stream=>__stream.profileToken===_.profileToken)?.snapshotUri'
+            ':r.snapshotUri??null;'
+            'void 0!==__snapshot&&__snapshot!==(_.snapshotUrl??null)'
+            '&&(C.snapshotUrl=__snapshot,D.push("snapshotUrl"));')
+    # The health check's ONVIF details feed that sync: ask for the selected profile's snapshot.
+    replace('fetch the selected profile snapshot during health checks',
+            'try{const t=await(0,d.getCameraDetails)(l,u.toString(),E,T);if(!t.success)',
+            'try{const t=await(0,d.getCameraDetails)(l,u.toString(),E,T,{snapshotProfileTokens:'
+            'a.thirdPartyCameraInfo.manualProfileOverride&&a.thirdPartyCameraInfo.profileToken'
+            '?[a.thirdPartyCameraInfo.profileToken]:[]});if(!t.success)')
     edits.extend(prior[15:17])
     replace('preserve profiles when the camera IP changes', prior[17][1].replace('(0,u.getStreamData)', '(0,p.getStreamData)'),
             prior[17][2].replace('(0,u.getStreamData)', '(0,p.getStreamData)'))
     edits.extend(prior[18:20])
+
+    # Each camera keeps its own event subscription, but an NVR sends motion for
+    # all of its channels on every subscription, so motion on one channel started
+    # events, with thumbnails, on every camera from that NVR. Keep the message's
+    # video source and drop motion from the NVR's other sources.
+    replace('keep the motion source', 'l.push({kind:"motion",topic:r,isMotion:_(t)})',
+            'l.push({kind:"motion",topic:r,isMotion:_(t),source:__motionSource(t)})')
+    replace('read the motion source', 'const A=e=>{var t,r;const o=e.Topic;', '''const __motionSource=message=>{
+      let body=message.Message;
+      if(body&&"object"==typeof body&&body.Message&&"object"==typeof body.Message) body=body.Message;
+      const items=body&&"object"==typeof body?body.Source?.SimpleItem:void 0;
+      for(const item of Array.isArray(items)?items:items?[items]:[]) {
+        const name=String(item?.["@_Name"]??"").toLowerCase();
+        if(["videosourceconfigurationtoken","videosourcetoken","source"].includes(name)&&item["@_Value"]!=null)
+          return String(item["@_Value"]);
+      }
+    };const A=e=>{var t,r;const o=e.Topic;''')
+    replace('ignore motion from other video sources',
+            'for(const e of g)if("motion"===e.kind){if(!h){r.isMotionActive=!1;continue}',
+            # Protect's profile parser turns a token like "00200" into the number 200, while
+            # event messages keep the string "00200". Compare all-digit tokens by value.
+            '''const __token=value=>{if(value==null)return void 0;const text=String(value).trim();return /^\\d+$/.test(text)?String(Number(text)):text};
+      const __camera=e.store.findByPk(a.CameraDecalModel.modelKey,r.cameraId)?.thirdPartyCameraInfo;
+      const __sources=new Set((s.profiles??[]).map(profile=>__token(profile.videoSourceToken)).filter(token=>token!=null));
+      const __source=__camera?.manualProfileOverride
+        ? __token(s.profiles?.find(profile=>profile.token===__camera.profileToken)?.videoSourceToken) : void 0;
+      for(const e of g)if("motion"===e.kind){
+        const __from=__token(e.source);
+        if(__source!=null&&__from!=null&&__from!==__source&&__sources.has(__from)) continue;
+        if(!h){r.isMotionActive=!1;continue}''')
+
+    # Protect opens one event subscription per camera. A multi-channel NVR takes
+    # one per channel and many allow only a few, so later channels get no motion
+    # events. Share one subscription per NVR: the first camera creates it, and the
+    # others get a handle to it. One pull serves all cameras on that NVR. Each
+    # camera gets every message and keeps its own channel's motion (see above).
+    shared_events = r'''
+    const __shared=new Map();
+    let __nextMember=0;
+    const __create=t.createPullPointSubscription,__pull=t.pullMessages,
+      __renew=t.renewSubscription,__unsubscribe=t.unsubscribe;
+    const __prefix="onvifmod-shared://";
+    const __key=connection=>`${connection.hostname}:${connection.port}:${connection.username??""}`;
+    const __parse=address=>{
+      if("string"!=typeof address||!address.startsWith(__prefix)) return null;
+      const rest=address.slice(__prefix.length),at=rest.lastIndexOf("#");
+      return {key:decodeURIComponent(rest.slice(0,at)),member:rest.slice(at+1)};
+    };
+    async function __open(connection) {
+      const key=__key(connection);
+      let group=__shared.get(key);
+      if(group?.ready) { await group.ready; group=__shared.get(key); }
+      if(group) return group;
+      group={connection,members:new Map(),pulling:null,renewing:null,renewedAt:Date.now()};
+      __shared.set(key,group);
+      group.ready=__create(connection).then(real=>{
+        Object.assign(group,real); delete group.ready;
+        s.info(`Opened shared ONVIF event subscription for ${connection.hostname}:${connection.port}`);
+      },error=>{ __shared.delete(key); throw error; });
+      await group.ready;
+      return group;
+    }
+    function __join(group, connection, member) {
+      member??=String(++__nextMember);
+      group.members.has(member)||group.members.set(member,[]);
+      return {
+        subscriptionAddress:`${__prefix}${encodeURIComponent(__key(connection))}#${member}`,
+        terminationTime:group.terminationTime,
+        referenceParameters:void 0,
+      };
+    }
+    async function __group(connection, handle) {
+      const group=await __open(connection);
+      __join(group,connection,handle.member);
+      return group;
+    }
+    t.createPullPointSubscription=async connection=>__join(await __open(connection),connection);
+    t.pullMessages=async(connection,address,timeout,limit,parameters)=>{
+      const handle=__parse(address);
+      if(!handle) return __pull(connection,address,timeout,limit,parameters);
+      const group=await __group(connection,handle),queue=group.members.get(handle.member);
+      if(queue.length===0) {
+        group.pulling??=__pull(group.connection,group.subscriptionAddress,timeout,limit,group.referenceParameters)
+          .then(messages=>{
+            for(const pending of group.members.values()) {
+              pending.push(...messages);
+              pending.length>500&&pending.splice(0,pending.length-500);
+            }
+          },error=>{
+            // A broken subscription is replaced by the next camera that pulls.
+            __shared.get(__key(connection))===group&&__shared.delete(__key(connection));
+            throw error;
+          })
+          .finally(()=>{ group.pulling=null; });
+        await group.pulling;
+      }
+      return queue.splice(0,queue.length);
+    };
+    t.renewSubscription=async(connection,address,parameters)=>{
+      const handle=__parse(address);
+      if(!handle) return __renew(connection,address,parameters);
+      const group=await __group(connection,handle);
+      if(Date.now()-group.renewedAt>=1e4) {
+        group.renewing??=__renew(group.connection,group.subscriptionAddress,group.referenceParameters)
+          .then(result=>{ group.terminationTime=result.terminationTime; group.renewedAt=Date.now(); },
+            error=>{
+              __shared.get(__key(connection))===group&&__shared.delete(__key(connection));
+              throw error;
+            })
+          .finally(()=>{ group.renewing=null; });
+        await group.renewing;
+      }
+      return {terminationTime:group.terminationTime};
+    };
+    t.unsubscribe=async(connection,address,parameters)=>{
+      const handle=__parse(address);
+      if(!handle) return __unsubscribe(connection,address,parameters);
+      const key=__key(connection),group=__shared.get(key);
+      if(!group||group.ready) return;
+      group.members.delete(handle.member);
+      if(group.members.size===0) {
+        __shared.delete(key);
+        await __unsubscribe(group.connection,group.subscriptionAddress,group.referenceParameters);
+        s.info(`Closed shared ONVIF event subscription for ${connection.hostname}:${connection.port}`);
+      }
+    };
+    '''
+    unsubscribe_end = 's.debug(`Unsubscribe failed for ${e.hostname}:${e.port}${g(t)}`,r)}}},704707(e,t,r){'
+    replace('share one event subscription per device', unsubscribe_end,
+            unsubscribe_end.replace('}}},704707', '}};' + shared_events + '},704707'))
 
     permissions = '''(0,I.validateUserPermission)(c.AccessMode.CREATE,"camera"),
       (0,_.validateGranularUserPermission)(d.GranularAccess.SETTINGS_EDIT,c.AccessMode.CREATE,
