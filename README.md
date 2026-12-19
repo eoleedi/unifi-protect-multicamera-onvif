@@ -95,7 +95,50 @@ The restart causes a ~30–60 s interruption to live view and recording, so pick
 
 The console may not have `git`. Either clone on another machine and copy the three files
 (`apply.sh`, `patch_onvif.py`, `onvif_helper.html`) into one directory on the console, or
-download the repo as a zip. They must sit together in the same directory.
+download the repo as a zip. They must sit together in the same directory. For automatic
+re-apply, also copy `autoapply.sh` and `install-autoapply.sh`.
+
+### Re-apply automatically after Protect updates
+
+A Protect update replaces `service.js` and removes the mod. To have it re-applied
+automatically, run once from the repo directory:
+
+```bash
+sudo ./install-autoapply.sh
+```
+
+This adds a systemd drop-in, `/etc/systemd/system/unifi-protect.service.d/onvifmod-autoapply.conf`,
+that runs `autoapply.sh` from this directory each time Protect starts:
+
+- If `service.js` is already patched, it does nothing.
+- If it is unpatched, as after an update, it runs `apply.sh` before Protect loads the
+  bundle, so Protect starts patched with no extra restart.
+- If the patch no longer fits a new Protect build, `apply.sh` refuses, and Protect starts
+  unpatched: recording works, but thumbnails and motion behave as in stock Protect. That
+  build is not tried again.
+- If Protect does not reach ready after being patched, the next start puts the unpatched
+  bundle back, and that build is not patched again.
+- A failure in the hook never stops Protect from starting.
+
+To check what it did:
+
+```bash
+journalctl -u unifi-protect | grep onvifmod-autoapply
+```
+
+Notes:
+
+- Keep the repo directory where it is: the drop-in runs `autoapply.sh` from there, so a
+  `git pull` there also updates what future updates apply.
+- `apply.sh` only checks that the patched bundle is valid JavaScript. On a Protect version
+  nobody has tested, check that thumbnails and motion still behave.
+- If Protect starts after patching and fails later, the hook can't detect it. Roll back
+  as described under [Uninstall / rollback](#uninstall--rollback).
+- To try a build that was marked failed again, run `sudo rm /var/lib/onvifmod/failed`.
+- The drop-in should survive Protect updates. A UniFi OS firmware update may remove it;
+  check afterwards and run `install-autoapply.sh` again if needed.
+- Each re-apply leaves two backups of about 12 MB each in `/usr/share/unifi-protect/app`.
+  Delete old ones now and then.
 
 ---
 
@@ -163,6 +206,13 @@ ls -t /usr/share/unifi-protect/app/service.js.bak-onvifmod-*   # newest first
 sudo cp /usr/share/unifi-protect/app/service.js.bak-onvifmod-<timestamp> \
         /usr/share/unifi-protect/app/service.js
 sudo systemctl restart unifi-protect
+```
+
+If you installed the automatic re-apply, remove it first, or the next Protect start
+patches the bundle again:
+
+```bash
+sudo ./install-autoapply.sh --uninstall
 ```
 
 ---
