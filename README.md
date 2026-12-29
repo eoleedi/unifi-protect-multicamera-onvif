@@ -115,9 +115,10 @@ that runs `autoapply.sh` from this directory each time Protect starts:
   bundle, so Protect starts patched with no extra restart.
 - If the patch no longer fits a new Protect build, `apply.sh` refuses, and Protect starts
   unpatched: recording works, but thumbnails and motion behave as in stock Protect. That
-  build is not tried again.
-- If Protect does not reach ready after being patched, the next start puts the unpatched
-  bundle back, and that build is not patched again.
+  build is skipped until the patch changes, for example after a `git pull`.
+- If Protect fails to reach ready three times in a row after being patched, the next start
+  puts the unpatched bundle back, and that build is skipped in the same way.
+- With less than 100 MB free, it leaves Protect unpatched and tries again on the next start.
 - A failure in the hook never stops Protect from starting.
 
 To check what it did:
@@ -134,7 +135,7 @@ Notes:
   nobody has tested, check that thumbnails and motion still behave.
 - If Protect starts after patching and fails later, the hook can't detect it. Roll back
   as described under [Uninstall / rollback](#uninstall--rollback).
-- To try a build that was marked failed again, run `sudo rm /var/lib/onvifmod/failed`.
+- To retry a skipped build without changing the patch, run `sudo rm /var/lib/onvifmod/failed`.
 - The drop-in should survive Protect updates. A UniFi OS firmware update may remove it;
   check afterwards and run `install-autoapply.sh` again if needed.
 - Each re-apply leaves two backups of about 12 MB each in `/usr/share/unifi-protect/app`.
