@@ -13,3 +13,4 @@ jobs:
           python3 -m py_compile patch_onvif.py
           python3 tests/test_rtsp_only.py
           python3 tests/test_live_buffer.py
+          python3 tests/test_autoapply.py
